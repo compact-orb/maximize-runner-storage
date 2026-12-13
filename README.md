@@ -6,9 +6,9 @@ pre-installed software and creating a compressed Btrfs filesystem.
 ## What It Does
 
 1. **Removes pre-installed packages, tools, and data** — Purges APT packages
-   not marked `required` or `important` (except `linux*`, `node*`, and `sudo*`),
-   deletes pre-installed toolchains, caches, and logs, and removes the `packer`
-   user.
+   not marked `required` or `important` (except `linux*`, `node*`, `python3*`,
+   and `sudo*`, along with their dependencies), deletes pre-installed
+   toolchains, caches, and logs, and removes the `packer` user.
 2. **Creates and mounts a Btrfs image** — Creates a Btrfs image file
    (`/btrfs.img`) using the free disk space minus 1 GiB, mounts it with `zstd:3`
    compression, and bind-mounts `/usr/local`, `$GITHUB_WORKSPACE`, and any

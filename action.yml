@@ -38,11 +38,32 @@ runs:
     - name: 'Remove pre-installed packages, tools, and data'
       shell: bash
       run: |
-        purge_pkgs=$(dpkg-query --show \
-          --showformat='${Priority} ${Package}\n' | \
-          awk '$1 !~ /^(required|important)$/ && $2 !~ /^(linux|node|sudo)/ {
-            print $2
-          }')
+        keep_pkgs=$(dpkg-query --show \
+          --showformat='${db:Status-Status} ${Priority} ${Package}\n' | \
+          awk '$1 == "installed" &&
+            ($2 ~ /^(required|important)$/ ||
+            $3 ~ /^(linux|node|python3|sudo)/) {
+              print $3
+            }')
+        purge_pkgs=''
+        if [[ -n "${keep_pkgs}" ]]; then
+          sudo apt-mark manual ${keep_pkgs}
+          purge_pkgs=$(dpkg-query --show --showformat='${Package}\n' | \
+            grep --file=<(
+              printf '%s\n' "${keep_pkgs}"
+              apt-cache depends \
+                --installed \
+                --no-breaks \
+                --no-conflicts \
+                --no-enhances \
+                --no-recommends \
+                --no-replaces \
+                --no-suggests \
+                --recurse \
+                ${keep_pkgs} | \
+                awk '/^[a-z0-9]/ { sub(/:.*/, "", $1); print $1 }'
+            ) --fixed-strings --invert-match --line-regexp || true)
+        fi
         if [[ -n "${purge_pkgs}" ]]; then
           sudo DEBIAN_FRONTEND=noninteractive apt purge \
             --allow-remove-essential \
