@@ -7,9 +7,12 @@ pre-installed software and creating a compressed Btrfs filesystem.
 
 1. **Removes pre-installed packages, tools, and data** — Purges APT packages
    not marked `required` or `important` (except `linux*`, `node*`, `python3*`,
-   and `sudo*`, along with their dependencies), deletes pre-installed
-   toolchains, caches, and logs, and removes the `packer` user.
-2. **Creates and mounts a Btrfs image** — Creates a Btrfs image file
+   `sudo*`, any installed packages listed in `keep-packages`, and `btrfs-progs`
+   when `create-filesystem` is enabled, along with their dependencies), deletes
+   pre-installed toolchains, caches, and logs in parallel, and removes the
+   `packer` user.
+2. **Creates and mounts a Btrfs image** — Installs `btrfs-progs` if
+   `mkfs.btrfs` is not already available, creates a Btrfs image file
    (`/btrfs.img`) using the free disk space minus 1 GiB, mounts it with `zstd:3`
    compression, and bind-mounts `/usr/local`, `$GITHUB_WORKSPACE`, and any
    paths in `additional-mounts`.
@@ -46,6 +49,7 @@ steps:
 | --- | --- | --- |
 | `additional-mounts` | Space- or newline-separated list of extra directories to mount | `''` |
 | `create-filesystem` | Create and mount the compressed Btrfs filesystem | `'true'` |
+| `keep-packages` | Space- or newline-separated list of installed APT packages to preserve | `''` |
 | `mount-usr-local` | Mount `/usr/local` on the Btrfs filesystem | `'true'` |
 | `mount-workspace` | Mount `$GITHUB_WORKSPACE` on the Btrfs filesystem | `'true'` |
 
