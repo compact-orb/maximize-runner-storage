@@ -21,6 +21,12 @@ inputs:
       additional-mounts instead).
     required: false
     default: ''
+  keep-packages:
+    description: >-
+      Space- or newline-separated list of installed APT packages to preserve
+      during cleanup.
+    required: false
+    default: ''
   mount-usr-local:
     description: >-
       Mount /usr/local on the Btrfs filesystem (default: true).
@@ -37,105 +43,153 @@ runs:
   steps:
     - name: 'Remove pre-installed packages, tools, and data'
       shell: bash
+      env:
+        CREATE_FILESYSTEM: ${{ inputs.create-filesystem }}
+        KEEP_PACKAGES: ${{ inputs.keep-packages }}
       run: |
-        keep_pkgs=$(dpkg-query --show \
-          --showformat='${db:Status-Status} ${Priority} ${Package}\n' | \
-          awk '$1 == "installed" &&
-            ($2 ~ /^(required|important)$/ ||
-            $3 ~ /^(linux|node|python3|sudo)/) {
-              print $3
-            }')
-        purge_pkgs=''
-        if [[ -n "${keep_pkgs}" ]]; then
-          sudo apt-mark manual ${keep_pkgs}
-          purge_pkgs=$(dpkg-query --show --showformat='${Package}\n' | \
-            grep --file=<(
-              printf '%s\n' "${keep_pkgs}"
-              apt-cache depends \
-                --installed \
-                --no-breaks \
-                --no-conflicts \
-                --no-enhances \
-                --no-recommends \
-                --no-replaces \
-                --no-suggests \
-                --recurse \
-                ${keep_pkgs} | \
-                awk '/^[a-z0-9]/ { sub(/:.*/, "", $1); print $1 }'
-            ) --fixed-strings --invert-match --line-regexp || true)
+        extra_keep="${KEEP_PACKAGES:-}"
+        if [[ "${CREATE_FILESYSTEM}" != 'false' ]]; then
+          extra_keep+=$'\n'"btrfs-progs"
         fi
-        if [[ -n "${purge_pkgs}" ]]; then
+
+        mapfile -t keep_pkgs < <(
+          dpkg-query --show \
+            --showformat='${db:Status-Status} ${Priority} ${Package}\n' | \
+            EXTRA_KEEP="${extra_keep}" awk '
+              BEGIN {
+                n = split(ENVIRON["EXTRA_KEEP"], arr, /[[:space:]]+/)
+                for (i = 1; i <= n; i++) {
+                  if (arr[i] != "") {
+                    wanted[arr[i]] = 1
+                  }
+                }
+              }
+              $1 == "installed" &&
+                ($2 ~ /^(required|important)$/ ||
+                $3 ~ /^(linux|node|python3|sudo)/ ||
+                ($3 in wanted)) {
+                  print $3
+                }' | sort --unique
+        )
+        purge_pkgs=()
+        if (( ${#keep_pkgs[@]} > 0 )); then
+          sudo apt-mark manual "${keep_pkgs[@]}"
+          mapfile -t purge_pkgs < <(
+            dpkg-query --show --showformat='${Package}\n' | \
+              grep --file=<(
+                printf '%s\n' "${keep_pkgs[@]}"
+                apt-cache depends \
+                  --installed \
+                  --no-breaks \
+                  --no-conflicts \
+                  --no-enhances \
+                  --no-recommends \
+                  --no-replaces \
+                  --no-suggests \
+                  --recurse \
+                  "${keep_pkgs[@]}" | \
+                  awk '/^[a-z0-9]/ { sub(/:.*/, "", $1); print $1 }'
+              ) --fixed-strings --invert-match --line-regexp || true
+          )
+        fi
+        if (( ${#purge_pkgs[@]} > 0 )); then
           sudo DEBIAN_FRONTEND=noninteractive apt purge \
             --allow-remove-essential \
             --autoremove \
+            --option=Dpkg::Options::=--force-unsafe-io \
             --yes \
-            ${purge_pkgs}
+            "${purge_pkgs[@]}"
         fi
 
-        sudo rm --force --recursive \
-          /etc/apparmor.d \
-          /etc/apt/sources.list.d/azure-cli.sources \
-          /etc/apt/sources.list.d/google-chrome.sources \
-          /etc/apt/sources.list.d/microsoft-prod.list \
-          /etc/cloud \
-          /etc/containers \
-          /etc/default/grub.d \
-          /etc/grub.d \
-          /etc/mysql \
-          /etc/needrestart \
-          /etc/netplan \
-          /etc/php \
-          /etc/sgml \
-          /etc/ssh \
-          /etc/xml \
-          /home/linuxbrew/ \
-          /home/runner/.cache \
-          /home/runner/.cargo \
-          /home/runner/.rustup \
-          /opt/az \
-          /opt/google \
-          /opt/hostedtoolcache \
-          /opt/microsoft \
-          /opt/pipx \
-          /root/.* \
-          /usr/lib/shim \
-          /usr/lib/systemd/system-generators \
-          /usr/lib/systemd/user \
-          /usr/lib/systemd/user-generators \
-          /usr/local/* \
-          /usr/local/.* \
-          /usr/share/apache-maven-* \
-          /usr/share/az_* \
-          /usr/share/dotnet \
-          /usr/share/gradle-* \
-          /usr/share/java \
-          /usr/share/kotlinc \
-          /usr/share/miniconda \
-          /usr/share/php \
-          /usr/share/swift \
-          /var/lib/apt/* \
-          /var/lib/command-not-found \
-          /var/lib/docker \
-          /var/lib/gems \
-          /var/lib/libuuid \
-          /var/lib/mysql \
-          /var/lib/postgresql \
-          /var/lib/ubuntu-release-upgrader \
-          /var/lib/update-manager \
-          /var/lib/update-notifier \
-          /var/lib/waagent \
-          /var/log/* \
+        cleanup_paths=(
+          /etc/apparmor.d
+          /etc/apt/sources.list.d/azure-cli.sources
+          /etc/apt/sources.list.d/google-chrome.sources
+          /etc/apt/sources.list.d/microsoft-prod.list
+          /etc/cloud
+          /etc/containers
+          /etc/default/grub.d
+          /etc/grub.d
+          /etc/mysql
+          /etc/needrestart
+          /etc/netplan
+          /etc/php
+          /etc/sgml
+          /etc/ssh
+          /etc/xml
+          /home/linuxbrew/
+          /home/runner/.cache
+          /home/runner/.cargo
+          /home/runner/.rustup
+          /opt/az
+          /opt/google
+          /opt/hostedtoolcache
+          /opt/microsoft
+          /opt/pipx
+          /root/.*
+          /usr/lib/shim
+          /usr/lib/systemd/system-generators
+          /usr/lib/systemd/user
+          /usr/lib/systemd/user-generators
+          /usr/local/*
+          /usr/local/.*
+          /usr/share/apache-maven-*
+          /usr/share/az_*
+          /usr/share/dotnet
+          /usr/share/gradle-*
+          /usr/share/java
+          /usr/share/kotlinc
+          /usr/share/miniconda
+          /usr/share/php
+          /usr/share/swift
+          /var/lib/command-not-found
+          /var/lib/docker
+          /var/lib/gems
+          /var/lib/libuuid
+          /var/lib/mysql
+          /var/lib/postgresql
+          /var/lib/ubuntu-release-upgrader
+          /var/lib/update-manager
+          /var/lib/update-notifier
+          /var/lib/waagent
+          /var/log/*
           /var/www/html
+        )
+        if [[ "${CREATE_FILESYSTEM}" == 'false' ]] || \
+          command -v mkfs.btrfs >/dev/null 2>&1; then
+          cleanup_paths+=(/var/lib/apt/*)
+        fi
+
+        printf '%s\0' "${cleanup_paths[@]}" | \
+          sudo xargs --max-args=1 --max-procs="$(nproc)" --null \
+            rm --force --recursive
 
         sudo userdel --remove packer || true
 
     - name: 'Create and mount Btrfs image'
       if: inputs.create-filesystem != 'false'
       shell: bash
+      env:
+        ADDITIONAL_MOUNTS: ${{ inputs.additional-mounts }}
+        DESTINATION: ${{ inputs.destination }}
+        MOUNT_USR_LOCAL: ${{ inputs.mount-usr-local }}
+        MOUNT_WORKSPACE: ${{ inputs.mount-workspace }}
       run: |
-        sudo apt update
-        sudo DEBIAN_FRONTEND=noninteractive apt install \
-          --no-install-recommends --yes btrfs-progs
+        if ! command -v mkfs.btrfs >/dev/null 2>&1; then
+          sudo DEBIAN_FRONTEND=noninteractive apt install \
+            --no-install-recommends \
+            --option=Dpkg::Options::=--force-unsafe-io \
+            --yes \
+            btrfs-progs || {
+              sudo apt update
+              sudo DEBIAN_FRONTEND=noninteractive apt install \
+                --no-install-recommends \
+                --option=Dpkg::Options::=--force-unsafe-io \
+                --yes \
+                btrfs-progs
+            }
+          sudo rm --force --recursive /var/lib/apt/*
+        fi
 
         free_bytes=$(df --block-size=1 --output=avail / | tail --lines=1)
         image_size=$(( free_bytes - 1073741824 ))
@@ -148,14 +202,14 @@ runs:
           --options=loop,noatime,compress-force=zstd:3 \
           /btrfs.img /mnt/btrfs
 
-        if [[ "${{ inputs.mount-usr-local }}" != 'false' ]]; then
+        if [[ "${MOUNT_USR_LOCAL}" != 'false' ]]; then
           sudo mkdir --parents /mnt/btrfs/usr/local /usr/local
           sudo mount --bind /mnt/btrfs/usr/local /usr/local
           sudo mkdir --parents /usr/local/bin
         fi
 
-        if [[ "${{ inputs.mount-workspace }}" != 'false' ]]; then
-          target_dest="${{ inputs.destination }}"
+        if [[ "${MOUNT_WORKSPACE}" != 'false' ]]; then
+          target_dest="${DESTINATION}"
           if [[ -z "${target_dest}" ]]; then
             target_dest="${GITHUB_WORKSPACE}"
           fi
@@ -170,11 +224,16 @@ runs:
           if [[ "${target_dest}" != "/mnt/btrfs" ]]; then
             sudo mkdir --parents /mnt/btrfs/workspace
             sudo mount --bind /mnt/btrfs/workspace "${target_dest}"
-            sudo chown --recursive "$(id --user):$(id --group)" "${target_dest}"
+            sudo chown --recursive \
+              "$(id --user):$(id --group)" "${target_dest}"
           fi
         fi
 
-        for dir in ${{ inputs.additional-mounts }}; do
+        mapfile -t extra_mounts < <(
+          tr --squeeze-repeats '[:space:]' '\n' <<< "${ADDITIONAL_MOUNTS:-}"
+        )
+        for dir in "${extra_mounts[@]}"; do
+          [[ -n "${dir}" ]] || continue
           sudo mkdir --parents "/mnt/btrfs${dir}" "${dir}"
           sudo mount --bind "/mnt/btrfs${dir}" "${dir}"
         done
