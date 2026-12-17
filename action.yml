@@ -10,6 +10,12 @@ inputs:
       Btrfs filesystem.
     required: false
     default: ''
+  compression:
+    description: >-
+      Btrfs compression algorithm (zstd:3, zstd:1, lzo, or none; default:
+      zstd:3).
+    required: false
+    default: 'zstd:3'
   create-filesystem:
     description: >-
       Create and mount the compressed Btrfs filesystem (default: true).
@@ -171,10 +177,25 @@ runs:
       shell: bash
       env:
         ADDITIONAL_MOUNTS: ${{ inputs.additional-mounts }}
+        COMPRESSION: ${{ inputs.compression }}
         DESTINATION: ${{ inputs.destination }}
         MOUNT_USR_LOCAL: ${{ inputs.mount-usr-local }}
         MOUNT_WORKSPACE: ${{ inputs.mount-workspace }}
       run: |
+        case "${COMPRESSION:-}" in
+          zstd:3|zstd:1|lzo)
+            mount_options="loop,noatime,compress=${COMPRESSION}"
+            ;;
+          none)
+            mount_options="loop,noatime"
+            ;;
+          *)
+            echo "ERROR: Unsupported compression '${COMPRESSION:-}'." \
+              "Allowed values: zstd:3, zstd:1, lzo, none." >&2
+            exit 1
+            ;;
+        esac
+
         if ! command -v mkfs.btrfs >/dev/null 2>&1; then
           sudo DEBIAN_FRONTEND=noninteractive apt install \
             --no-install-recommends \
@@ -199,7 +220,7 @@ runs:
 
         sudo mkdir --parents /mnt/btrfs
         sudo mount \
-          --options=loop,noatime,compress-force=zstd:3 \
+          --options="${mount_options}" \
           /btrfs.img /mnt/btrfs
 
         if [[ "${MOUNT_USR_LOCAL}" != 'false' ]]; then
