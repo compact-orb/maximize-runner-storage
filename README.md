@@ -13,8 +13,9 @@ pre-installed software and creating a compressed Btrfs filesystem.
    `packer` user.
 2. **Creates and mounts a Btrfs image** — Installs `btrfs-progs` if
    `mkfs.btrfs` is not already available, creates a Btrfs image file
-   (`/btrfs.img`) using the free disk space minus 1 GiB, mounts it with `zstd:3`
-   compression, and bind-mounts `/usr/local`, `$GITHUB_WORKSPACE`, and any
+   (`/btrfs.img`) using the free disk space minus 1 GiB, mounts it with
+   heuristic `compress=zstd:3` compression by default (configurable via
+   `compression`), and bind-mounts `/usr/local`, `$GITHUB_WORKSPACE`, and any
    paths in `additional-mounts`.
 
 ## Usage
@@ -48,6 +49,7 @@ steps:
 | Input | Description | Default |
 | --- | --- | --- |
 | `additional-mounts` | Space- or newline-separated list of extra directories to mount | `''` |
+| `compression` | Btrfs compression algorithm (`zstd:3`, `zstd:1`, `lzo`, or `none`) | `'zstd:3'` |
 | `create-filesystem` | Create and mount the compressed Btrfs filesystem | `'true'` |
 | `keep-packages` | Space- or newline-separated list of installed APT packages to preserve | `''` |
 | `mount-usr-local` | Mount `/usr/local` on the Btrfs filesystem | `'true'` |
